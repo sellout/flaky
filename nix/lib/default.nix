@@ -74,9 +74,10 @@ in {
   forGarnixSystems = supportedSystems:
     lib.flip lib.concatMap (lib.intersectLists garnixSystems supportedSystems);
 
-  ## Accepts separate configurations for nix-darwin, Home Manager, NixOS, and
-  ## Project Manager, returning the correct one for whichever configuration is
-  ## being built (guessing based on the attributes defined by `options`).
+  ## Accepts separate configurations for nix-darwin, Home Manager, NixOS,
+  ## Project Manager, and system-manager, returning the correct one for
+  ## whichever configuration is being built (guessing based on the attributes
+  ## defined by `options`).
   ##
   ## This is useful for writing modules that work across multiple types of
   ## configuration.
@@ -85,11 +86,16 @@ in {
     homeConfig ? {},
     nixosConfig ? {},
     projectConfig ? {},
+    systemManagerConfig ? {},
   }:
     if options ? homebrew
     then darwinConfig
     else if options ? home
     then homeConfig
+    ## NOTE: system-manager must be checked before NixOS, because both declare a
+    ##       `boot` option (which is how we distinguish NixOS).
+    else if options ? system-manager
+    then systemManagerConfig
     else if options ? boot
     then nixosConfig
     else projectConfig;
