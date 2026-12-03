@@ -25,6 +25,8 @@
 in {
   ## C/C++/Java/JavaScript/Objective-C/Protobuf/C# formatter
   programs.treefmt.programs.clang-format.enable = true;
+  ## Generated configuration, not prose.
+  programs.vale.excludes = ["./.clang-format"];
   project.file.".clang-format".text = lib.generators.toYAML {} {
     ## TODO: I’m not really sure how much my style aligns with any particular style,
     ##       but it might be good to fall back to one for the cases where I don’t

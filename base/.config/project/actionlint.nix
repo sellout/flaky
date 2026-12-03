@@ -31,7 +31,9 @@ in {
     project = {
       devPackages = [pkgs.actionlint];
 
-      checks.actionlint =
+      ## Older actionlints (at least 1.6.22 and 1.6.24, from Nixpkgs 22.11 and
+      ## 23.05) crash on these workflows, so only check with ones that don’t.
+      checks.actionlint = lib.mkIf (lib.versionAtLeast pkgs.actionlint.version "1.6.26") (
         pmPkgs.runStrictCommand "actionlint" {
           nativeBuildInputs = [pkgs.actionlint pkgs.shellcheck];
           SHELLCHECK_OPTS = "--exclude=${lib.concatStringsSep "," config.programs.shellcheck.directives.disable}";
@@ -39,7 +41,8 @@ in {
           cd ${workflows}
           actionlint -no-color -config-file ${actionlintConfig} .github/workflows/*
           mkdir -p "$out"
-        '';
+        ''
+      );
     };
   };
 }
