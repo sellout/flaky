@@ -53,7 +53,7 @@ in
         inetutils = let
           orig = prev.inetutils;
         in
-          if final.hostPlatform.isDarwin
+          if final.stdenv.hostPlatform.isDarwin
           then
             orig.overrideAttrs (old: let
               version = "2.6";
