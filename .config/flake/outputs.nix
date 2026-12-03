@@ -111,7 +111,7 @@ in
 
     checks = let
       projectModule = name:
-        (self.lib.projectConfigurations.${name} {
+        self.lib.projectConfigurations.${name} {
           inherit pkgs;
           ## TODO: Modules here sholudn’t depend on the downstream `lib`, but
           ##       should take these as options.
@@ -140,12 +140,19 @@ in
               else {}
             )
           ];
-        }).packages.activation;
+        };
     in
       self.projectConfigurations.${system}.checks
       // nixpkgs.lib.mapAttrs' (name: _:
         nixpkgs.lib.nameValuePair (name + "ProjectModule")
-        (projectModule name))
+        (projectModule name).packages.activation)
+      configModules
+      ## The workflows each project type generates, which flaky’s own
+      ## `actionlint` check doesn’t see.
+      // nixpkgs.lib.concatMapAttrs (name: _:
+        nixpkgs.lib.optionalAttrs ((projectModule name).checks ? actionlint) {
+          "${name}ProjectModuleActionlint" = (projectModule name).checks.actionlint;
+        })
       configModules;
     formatter = self.projectConfigurations.${system}.formatter;
   })
