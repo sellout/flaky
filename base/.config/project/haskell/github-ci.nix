@@ -257,6 +257,16 @@ in {
       restore-keys = [buildCachePrefix];
     };
     toolCache = tool: storeCache {key = "${runs-on}-${cfg.defaultGhcVersion}-${tool}";};
+    ## The arguments every `cabal` invocation gets, escaped for Bash.
+    cabalArgs = let
+      packages = lib.concatStringsSep "," (map (name: "${name}:all") (lib.attrNames cfg.cabalPackages));
+      bounds =
+        lib.optional cfg.allowNewer ("--allow-newer=" + packages)
+        ++ lib.optional cfg.allowOlder ("--allow-older=" + packages);
+    in
+      lib.escapeShellArgs (cfg.extraCabalArgs ++ bounds);
+    ## `cabalArgs` plus the matrix entry’s `bounds`, which may be empty.
+    matrixCabalArgs = cabalArgs + " \${BOUNDS:+\"$BOUNDS\"}";
   in {
     ## NOTE: This is gated the same way as the branch protection in github.nix.
     services.github.settings.branches =
@@ -311,31 +321,20 @@ in {
         build = {
           strategy = {
             fail-fast = false;
-            matrix = {
-              inherit (cfg) exclude include;
-              bounds = ["" "--prefer-oldest"];
-              ghc = cfg.ghcVersions;
-              os = cfg.systems;
-            };
+            matrix =
+              {
+                bounds = ["" "--prefer-oldest"];
+                ghc = cfg.ghcVersions;
+                os = cfg.systems;
+              }
+              ## GitHub rejects an empty `exclude` or `include`.
+              // lib.optionalAttrs (cfg.exclude != []) {inherit (cfg) exclude;}
+              // lib.optionalAttrs (cfg.include != []) {inherit (cfg) include;};
           };
           runs-on = "\${{ matrix.os }}";
-          ## Windows defaults to PowerShell, where `$CONFIG` doesn’t work.
+          ## Windows defaults to PowerShell, but these steps are Bash.
           defaults.run.shell = "bash";
-          env.CONFIG = let
-            packages = lib.concatStringsSep "," (map (name: "${name}:all") (lib.attrNames cfg.cabalPackages));
-            bounds =
-              (
-                if cfg.allowNewer
-                then [("--allow-newer=" + packages)]
-                else []
-              )
-              ++ (
-                if cfg.allowOlder
-                then [("--allow-older=" + packages)]
-                else []
-              );
-          in
-            lib.concatStringsSep " " (cfg.extraCabalArgs ++ bounds) + " \${{ matrix.bounds }}";
+          env.BOUNDS = "\${{ matrix.bounds }}";
           ## `{}` marks a step this configuration doesn’t use.
           steps = lib.filter (step: step != {}) [
             ## Workaround for
@@ -434,7 +433,7 @@ in {
             {
               name = "list the units the store needs";
               run = ''
-                cabal v2-build all $CONFIG --dry-run
+                cabal v2-build all ${matrixCabalArgs} --dry-run
                 jq -r '."install-plan"[] | select(.style != "local") | .id' \
                   dist-newstyle/cache/plan.json \
                   | sort >${storeUnits}
@@ -443,8 +442,8 @@ in {
             buildCache.restore
             ## NB: The `doctests` suites don’t seem to get built without
             ##     explicitly doing so before running the tests.
-            {run = "cabal v2-build all $CONFIG";}
-            {run = "cabal v2-test all $CONFIG";}
+            {run = "cabal v2-build all ${matrixCabalArgs}";}
+            {run = "cabal v2-test all ${matrixCabalArgs}";}
             buildCache.save
             {run = "mv dist-newstyle/cache/plan.json ${planName}.json";}
             {
@@ -488,6 +487,8 @@ in {
               ## TODO: Simplify this once cabal-plan-bounds supports a `--check`
               ##       option (nomeata/cabal-plan-bounds#26).
               run = ''
+                # Every Cabal file is checked against the same plans.
+                # shellcheck disable=SC2014
                 diffs="$(find . -name '*.cabal' -exec \
                   cabal-plan-bounds \
                     --dry-run \
@@ -570,7 +571,7 @@ in {
             {
               name = "check changes";
               "if" = "!(github.event_name == 'pull_request' && ${sameRepo})";
-              run = "git diff --exit-code */docs/license-report.md";
+              run = "git diff --exit-code ./*/docs/license-report.md";
             }
             {
               name = "commit changes";

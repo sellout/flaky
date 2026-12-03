@@ -32,6 +32,7 @@
 
   imports = [
     ## tooling
+    ./actionlint.nix
     ./direnv.nix
     ./git.nix
     ./shellcheck.nix

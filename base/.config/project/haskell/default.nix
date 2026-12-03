@@ -145,14 +145,12 @@ in {
         }) [linux-arm64 macos-arm64])
       (builtins.filter (ghc: lib.versionOlder ghc "9.2")
         config.services.haskell-ci.ghcVersions)
-      ++ [
-        ## GHC 9.2.1 relied on libnuma at runtime for aarch64-linux
-        ## https://gitlab.haskell.org/ghc/ghc/-/merge_requests/7357
-        {
-          ghc = "9.2.1";
-          os = linux-arm64;
-        }
-      ];
+      ## GHC 9.2.1 relied on libnuma at runtime for aarch64-linux
+      ## https://gitlab.haskell.org/ghc/ghc/-/merge_requests/7357
+      ++ lib.optional (builtins.elem "9.2.1" config.services.haskell-ci.ghcVersions) {
+        ghc = "9.2.1";
+        os = linux-arm64;
+      };
     include = lib.concatMap (bounds:
       map (ghc: {
         inherit bounds ghc;
