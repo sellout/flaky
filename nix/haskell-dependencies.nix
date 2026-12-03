@@ -5,6 +5,33 @@
 ### the same version of a package across all systems & compilers.
 final: prev: hfinal: hprev:
 {
+  ## dhall-docs 1.0.12 doesn’t build against mmark 0.1 (in Nixpkgs 26.11).
+  ##
+  ## TODO: Remove this once dhall-docs has a release that includes
+  ##       dhall-lang/dhall-haskell#2822.
+  dhall-docs = let
+    patch = final.fetchpatch {
+      name = "dhall-docs-mmark-0.1.patch";
+      url = "https://github.com/dhall-lang/dhall-haskell/commit/8c0fc3e34a145220c379f0eaa84c206d52802dfe.patch";
+      relative = "dhall-docs";
+      ## Hackage’s revision 1 already relaxes the `mmark` bound.
+      excludes = ["dhall-docs.cabal"];
+      hash = "sha256-P02qtoYk7I9tMHXvJ7bIvTQXu712clfxcMqVu1h1PP8=";
+    };
+  in
+    ## This overlay can be applied more than once, but the patch can’t.
+    if
+      hprev.dhall-docs.version
+      == "1.0.12"
+      && !(builtins.elem patch (hprev.dhall-docs.patches or []))
+    then
+      final.haskell.lib.overrideCabal
+      (final.haskell.lib.appendPatch hprev.dhall-docs patch)
+      ## The doctests can’t find `Dhall.Docs.Store`’s dependencies in the
+      ## sandbox, so only run the other suite.
+      {testTargets = ["tasty"];}
+    else hprev.dhall-docs;
+
   ghc-compat-plugin = hfinal.callHackageDirect {
     pkg = "ghc-compat-plugin";
     ver = "0.1.0.1";
