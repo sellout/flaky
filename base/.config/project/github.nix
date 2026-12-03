@@ -87,7 +87,8 @@ in {
           required_status_checks = {
             checks =
               ## NOTE: Explicit `== true` because this value can be `null`.
-              lib.optional (config.services.nix-ci.enable == true) {context = "NixCI";}
+              lib.optional config.services.flaky-ci.enable {context = "ci-result";}
+              ++ lib.optional (config.services.nix-ci.enable == true) {context = "NixCI";}
               ++ lib.optional config.services.garnix.enable {context = "All Garnix checks";};
             strict = false;
           };

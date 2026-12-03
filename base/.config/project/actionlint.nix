@@ -6,11 +6,17 @@
   pmPkgs,
   ...
 }: let
-  ## actionlint’s knowledge of runners lags GitHub’s, so this fills in what it
-  ## doesn’t know yet.
+  ## actionlint’s knowledge of runners and actions lags GitHub’s, so this fills
+  ## in what it doesn’t know yet.
   actionlintConfig = pkgs.writeText "actionlint.yaml" (builtins.toJSON {
     self-hosted-runner.labels =
       lib.unique (lib.collect lib.isString config.services.github.runners);
+    paths.".github/workflows/**/*.yml".ignore = [
+      ## WAIT: actionlint’s metadata for this action predates v3, which
+      ##       deprecated `app-id` in favor of `client-id`.
+      ''missing input "app-id" which is required by action "actions/create-github-app-token@v3"''
+      ''input "client-id" is not defined in action "actions/create-github-app-token@v3"''
+    ];
   });
 
   workflows =

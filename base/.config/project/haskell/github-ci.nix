@@ -193,7 +193,6 @@ in {
   config = lib.mkIf cfg.enable (let
     planName = "plan-\${{ matrix.os }}-\${{ matrix.ghc }}\${{ matrix.bounds }}";
     runs-on = config.services.github.runners.latest.linux-x64;
-    sameRepo = "github.event.pull_request.head.repo.full_name == github.repository";
     ## Every key is determined by what the cache holds, so a save only happens
     ## when nothing with the same content is visible. A PR can’t share its
     ## entries with `main` or other PRs, but it only saves what it actually
@@ -257,6 +256,8 @@ in {
       restore-keys = [buildCachePrefix];
     };
     toolCache = tool: storeCache {key = "${runs-on}-${cfg.defaultGhcVersion}-${tool}";};
+    ## `cabal-plan` has to be built with the GHC that solves the plan.
+    licenseToolCache = storeCache {key = "${runs-on}-${cfg.latestGhcVersion}-cabal-plan";};
     ## The arguments every `cabal` invocation gets, escaped for Bash.
     cabalArgs = let
       packages = lib.concatStringsSep "," (map (name: "${name}:all") (lib.attrNames cfg.cabalPackages));
@@ -268,56 +269,19 @@ in {
     ## `cabalArgs` plus the matrix entry’s `bounds`, which may be empty.
     matrixCabalArgs = cabalArgs + " \${BOUNDS:+\"$BOUNDS\"}";
   in {
-    ## NOTE: This is gated the same way as the branch protection in github.nix.
-    services.github.settings.branches =
-      lib.optionalAttrs
-      (!config.services.github.settings.repository.private
-        || config.services.github.plan != "free") {
-        ${config.services.github.settings.repository.default_branch}.protection.required_status_checks.checks = let
-          checkName = entry:
-            if entry.bounds or "" == ""
-            then "build (${entry.ghc}, ${entry.os})"
-            else "build (${entry.bounds}, ${entry.ghc}, ${entry.os})";
-        in
-          map (context: {inherit context;})
-          ([
-              "check-bounds"
-              "check-licenses"
-            ]
-            ++ map checkName
-            (lib.filter (entry: !lib.any (ex: lib.matchAttrs ex entry) cfg.exclude)
-              (lib.cartesianProduct {
-                bounds = ["" "--prefer-oldest"];
-                ghc = cfg.ghcVersions;
-                os = cfg.systems;
-              })
-              ++ cfg.include));
-      };
-    services.github.workflow."build.yml".text = lib.pm.generators.toYAML {} {
-      name = "CI";
-      on = {
-        push.branches = ["main"];
-        pull_request.types = [
-          "opened"
-          "synchronize"
-        ];
-      };
-      concurrency = {
-        group = "\${{ github.workflow }}-\${{ github.ref || github.run_id }}";
-        cancel-in-progress = true;
-      };
-      jobs = let
-        ## NB: This uses haskell-actions/setup instead of haskell/ghcup-setup
-        ##     primarily because of haskell/ghcup-setup#18.
-        setUpHaskell = ghc-version: {
-          uses = "haskell-actions/setup@v2";
-          id = "setup-haskell-cabal";
-          "with" = {
-            inherit ghc-version;
-            cabal-version = pkgs.cabal-install.version;
-          };
+    services.flaky-ci = let
+      ## NB: This uses haskell-actions/setup instead of haskell/ghcup-setup
+      ##     primarily because of haskell/ghcup-setup#18.
+      setUpHaskell = ghc-version: {
+        uses = "haskell-actions/setup@v2";
+        id = "setup-haskell-cabal";
+        "with" = {
+          inherit ghc-version;
+          cabal-version = pkgs.cabal-install.version;
         };
-      in {
+      };
+    in {
+      jobs = {
         build = {
           strategy = {
             fail-fast = false;
@@ -460,7 +424,7 @@ in {
           inherit runs-on;
           ## Some "build" jobs are a bit flaky. This can give us useful bounds
           ## information even without all of the build plans.
-          "if" = "\${{ !cancelled() }}";
+          "if" = "!cancelled()";
           needs = ["build"];
           steps = [
             {uses = "actions/checkout@v7";}
@@ -507,29 +471,15 @@ in {
             }
           ];
         };
-        check-licenses = {
+      };
+      autocommit.licenses = {
+        description = "license reports";
+        message = "Update license reports";
+        job = {
           inherit runs-on;
-          ## Some "build" jobs are a bit flaky. Since this only uses one of the
-          ## jobs from the matrix, we run it regardless of build failures.
-          "if" = "\${{ !cancelled() }}";
-          needs = ["build"];
-          permissions.contents = "write";
           steps = [
-            {
-              uses = "actions/checkout@v7";
-              "if" = "github.event_name != 'pull_request'";
-            }
-            {
-              uses = "actions/checkout@v7";
-              "if" = "github.event_name == 'pull_request'";
-              "with" = {
-                repository = "\${{ github.event.pull_request.head.repo.full_name }}";
-                ref = "\${{ github.event.pull_request.head.ref }}";
-                token = "\${{ github.token }}";
-              };
-            }
-            (setUpHaskell cfg.defaultGhcVersion)
-            (toolCache "cabal-plan").restore
+            (setUpHaskell cfg.latestGhcVersion)
+            licenseToolCache.restore
             {
               run = ''
                 cabal install cabal-plan \
@@ -537,21 +487,10 @@ in {
                   --ghc-options='-Wwarn'
               '';
             }
-            (toolCache "cabal-plan").save
+            licenseToolCache.save
             {
-              name = "download Cabal plans";
-              uses = "actions/download-artifact@v8";
-              "with" = {
-                path = "plans";
-                pattern = "plan-*";
-                merge-multiple = true;
-              };
-            }
-            {
-              run = ''
-                mkdir -p dist-newstyle/cache
-                mv plans/plan-${runs-on}-${cfg.latestGhcVersion}.json dist-newstyle/cache/plan.json
-              '';
+              name = "solve the build plan";
+              run = "cabal v2-build all ${cabalArgs} --dry-run";
             }
             {
               name = "update license reports";
@@ -566,24 +505,6 @@ in {
                 done
               '';
             }
-            ## On a fork or outside of a PR, we just fail if the license report
-            ## is out of date.
-            {
-              name = "check changes";
-              "if" = "!(github.event_name == 'pull_request' && ${sameRepo})";
-              run = "git diff --exit-code ./*/docs/license-report.md";
-            }
-            {
-              name = "commit changes";
-              "if" = "github.event_name == 'pull_request' && ${sameRepo}";
-              uses = "EndBug/add-and-commit@v10";
-              "with" = {
-                add = "*/docs/license-report.md";
-                default_author = "github_actions";
-                message = "Update license reports";
-                push = "origin --no-verify --set-upstream";
-              };
-            }
           ];
         };
       };
@@ -593,22 +514,37 @@ in {
     ## remove ’em.
     services.github.workflow."cache-cleanup.yml".text = lib.pm.generators.toYAML {} {
       name = "cache cleanup";
-      on.pull_request_target.types = ["closed"];
-      permissions.actions = "write";
+      ## NOTE: This runs on a schedule rather than when a PR closes, because
+      ##       `pull_request_target` is blocked by default on public repos, and
+      ##       `pull_request` from a fork gets a read-only token.
+      on = {
+        schedule = [{cron = "17 4 * * *";}];
+        workflow_dispatch = {};
+      };
+      permissions = {
+        actions = "write";
+        pull-requests = "read";
+      };
       jobs.cleanup = {
         inherit runs-on;
         steps = [
           {
-            name = "delete the closed PR’s caches";
+            name = "delete closed PRs’ caches";
             env = {
               GH_REPO = "\${{ github.repository }}";
               GH_TOKEN = "\${{ github.token }}";
             };
             run = ''
-              gh cache delete \
-                --all \
-                --ref refs/pull/''${{ github.event.pull_request.number }}/merge \
-                --succeed-on-no-caches
+              gh cache list --limit 1000 --json ref --jq '.[].ref' \
+                | grep -E '^refs/pull/[0-9]+/merge$' \
+                | sort -u \
+                | while read -r ref; do
+                    pr="''${ref#refs/pull/}"
+                    pr="''${pr%/merge}"
+                    if [[ "$(gh pr view "$pr" --json state --jq .state)" != OPEN ]]; then
+                      gh cache delete --all --ref "$ref" --succeed-on-no-caches
+                    fi
+                  done
             '';
           }
         ];
