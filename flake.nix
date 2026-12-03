@@ -37,17 +37,10 @@
 
     home-manager = {
       inputs.nixpkgs.follows = "nixpkgs";
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
     };
 
-    ## Unfortunately, there’s no channel that’s cached for both Darwin & Linux.
-    ## Both `nixos-<version>` and `nixpkgs-<version>-darwin` track the
-    ## `release-<version>` branch, which means the caches will generally
-    ## coincide. Neither one consistently lags the other, so we bias for Darwin,
-    ## because it’s typically faster & cheaper to build Linux derivations. A
-    ## repo that doesn’t support Darwin might replace this with
-    ## `nixos-<version>` for slightly better cache hits.
-    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-26.11";
 
     project-manager = {
       inputs.flaky.follows = "";
