@@ -66,8 +66,8 @@
             id = "changes";
             run = ''
               git add --all
-              git diff --cached --binary >"$RUNNER_TEMP/autocommit.patch"
-              if [[ -s $RUNNER_TEMP/autocommit.patch ]]; then
+              git diff --cached --binary >"$RUNNER_TEMP/${name}.patch"
+              if [[ -s $RUNNER_TEMP/${name}.patch ]]; then
                 echo stale=true >>"$GITHUB_OUTPUT"
                 {
                   echo '## The ${autocommit.description} are out of date'
@@ -88,7 +88,7 @@
             uses = "actions/upload-artifact@v7";
             "with" = {
               name = "autocommit-${name}";
-              path = "\${{ runner.temp }}/autocommit.patch";
+              path = "\${{ runner.temp }}/${name}.patch";
               if-no-files-found = "error";
             };
           }
@@ -300,6 +300,10 @@ in {
               uses = "actions/download-artifact@v8";
               "with" = {
                 pattern = "autocommit-*";
+                ## Without this, each artifact gets its own directory, but only
+                ## when there’s more than one. The patches have distinct names,
+                ## so they can share a directory regardless.
+                merge-multiple = true;
                 path = "\${{ runner.temp }}/autocommit";
                 run-id = "\${{ github.event.workflow_run.id }}";
                 github-token = "\${{ github.token }}";
@@ -315,14 +319,23 @@ in {
               ## The messages come from here, never from the artifacts.
               run =
                 commitIdentity
+                + "committed=0\n"
                 + lib.concatMapStrings (name: ''
-                  patch="$RUNNER_TEMP/autocommit/autocommit-${name}/autocommit.patch"
+                  patch="$RUNNER_TEMP/autocommit/${name}.patch"
                   if [[ -f $patch ]]; then
                     git apply --index "$patch"
                     git commit --no-verify --message ${lib.escapeShellArg cfg.autocommit.${name}.message}
+                    committed=$((committed + 1))
                   fi
                 '')
-                autocommitNames;
+                autocommitNames
+                ## There were artifacts, so something should have been applied.
+                + ''
+                  if [[ $committed -eq 0 ]]; then
+                    echo "::error::None of the downloaded artifacts held a patch: $(ls -R "$RUNNER_TEMP/autocommit")"
+                    exit 1
+                  fi
+                '';
             }
             ## If the branch moved since CI ran, a newer CI run will take care
             ## of it, so this only pushes onto the commit CI checked.
