@@ -312,11 +312,11 @@
         "treefmt-nix": "treefmt-nix"
       },
       "locked": {
-        "lastModified": 1796369909,
-        "narHash": "sha256-hayBgOx50SS9zInb41OChgwBdbggekWIf1pywcsGSwQ=",
+        "lastModified": 1796423221,
+        "narHash": "sha256-bhB2JluLQR1ATp4nGe/1HkYK+8auOEOrBuhAId6O+wc=",
         "owner": "sellout",
         "repo": "project-manager",
-        "rev": "b4028ac62a836f872d3b790c5ab6752fa2473d1d",
+        "rev": "69dfc7b806d8ff14cb6a25d9f43ca6054afef2ce",
         "type": "github"
       },
       "original": {
