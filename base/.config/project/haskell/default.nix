@@ -80,6 +80,7 @@ in {
         "*.hs-boot"
         "*.lhs"
         "*.lhs-boot"
+        "*/.ghci"
         "*/docs/license-report.md"
         "./cabal.project"
       ];
