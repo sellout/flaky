@@ -64,6 +64,10 @@
           {
             name = "check for changes";
             id = "changes";
+            env = {
+              DEFAULT_BRANCH = "\${{ github.event.repository.default_branch }}";
+              GH_TOKEN = "\${{ github.token }}";
+            };
             run = ''
               git add --all
               git diff --cached --binary >"$RUNNER_TEMP/${name}.patch"
@@ -72,7 +76,27 @@
                 {
                   echo '## The ${autocommit.description} are out of date'
                   echo
-                  echo 'On a pull request, a commit updating them will be pushed shortly, and CI will run again on it.'
+                  ## autocommit.yml only runs from the default branch, so on the
+                  ## PR that adds it, nothing will push the update.
+                  if [[ $GITHUB_EVENT_NAME == pull_request ]] \
+                    && ! gh api --silent \
+                      "repos/$GITHUB_REPOSITORY/contents/.github/workflows/autocommit.yml?ref=$DEFAULT_BRANCH" \
+                      2>/dev/null; then
+                    echo "\`autocommit.yml\` isn’t on \`$DEFAULT_BRANCH\` yet (this is probably the PR that"
+                    echo 'adds it), so nothing will push a commit updating them. Apply the changes'
+                    echo 'yourself, then push:'
+                    echo
+                    echo '```'
+                    echo "gh run download $GITHUB_RUN_ID \\"
+                    echo "  --repo $GITHUB_REPOSITORY \\"
+                    echo "  --name autocommit-${name} \\"
+                    echo '  --dir /tmp/autocommit-${name}'
+                    echo 'git apply /tmp/autocommit-${name}/${name}.patch'
+                    echo '```'
+                  else
+                    echo 'On a pull request, a commit updating them will be pushed shortly, and CI will'
+                    echo 'run again on it.'
+                  fi
                   echo
                   echo '```'
                   git diff --cached --stat
