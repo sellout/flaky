@@ -122,8 +122,13 @@ in {
 
     defaultGhcVersion = lib.mkOption {
       type = lib.types.str;
+      ## `cabal-plan-bounds` doesn’t support GHC 9.12 yet.
+      default = "9.10.3";
       description = ''
-        The version of GHC to use for tools that aggregate data from the builds.
+        The version of GHC to use for tools that aggregate data from the builds
+        (currently, `cabal-plan-bounds`). This needs to be a release that GitHub
+        runners can install and that those tools support, not necessarily one
+        the project is built with.
       '';
       example = "9.6.5";
     };
@@ -135,6 +140,7 @@ in {
         the latest to have things be as up-to-date as possible. E.g., for the
         license report.
       '';
+      default = "9.12.4";
       example = "9.10.1";
     };
 
