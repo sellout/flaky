@@ -38,6 +38,18 @@ final: prev: hfinal: hprev:
     sha256 = "T4f8SJNQyrZER6om6+ns5FiXXYUDJp3FJ6T13+xHRBg=";
   } {};
 }
+// (
+  ## path 0.9.6 requires filepath 1.4.100 (GHC 9.6)
+  if final.lib.versionOlder hprev.ghc.version "9.6"
+  then {
+    path = hfinal.callHackageDirect {
+      pkg = "path";
+      ver = "0.9.5";
+      sha256 = "x2U7M8xi9T1YAGwHBTtfJh1lL93LCXwPQTHm+mMmaBU=";
+    } {};
+  }
+  else {}
+)
 ## TODO: Various packages fail their tests on i686-linux. Should probably fix
 ##       them at some point.
 // (

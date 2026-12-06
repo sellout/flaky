@@ -132,9 +132,7 @@ in
               then {
                 services.haskell-ci = {
                   cabalPackages.example-package = "core";
-                  defaultGhcVersion = "9.10.1";
                   ghcVersions = ["9.10.1"];
-                  latestGhcVersion = "9.10.1";
                 };
               }
               else {}
