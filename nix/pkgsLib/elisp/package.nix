@@ -4,6 +4,7 @@
   emacs,
   emacsPackages,
   lib,
+  setUpEldev,
   tree,
   stdenv,
   writeText,
@@ -11,10 +12,7 @@
   emacsWithPkgs = emacs.pkgs.withPackages epkgs;
 
   eldev = args: ''
-    ## TODO: Currently needed to make a temp file in
-    ##      `eldev--create-internal-pseudoarchive-descriptor`.
-    HOME="$(mktemp --directory --tmpdir fake-home.XXXXXX)" \
-      eldev --debug --use-emacsloadpath ${lib.escapeShellArgs args}
+    eldev --debug ${lib.escapeShellArgs args}
   '';
 in
   checkedDrv (stdenv.mkDerivation {
@@ -23,7 +21,7 @@ in
     version = lib.elisp.readVersion "${src}/${pname}.el";
 
     nativeBuildInputs = [
-      emacsWithPkgs
+      emacs
       # Emacs-lisp build tool, https://doublep.github.io/eldev/
       emacsPackages.eldev
     ];
@@ -44,16 +42,13 @@ in
 
     configurePhase = ''
       runHook preConfigure
-      ## Build complains if these are unset.
-      export EMACSLOADPATH=
-      export EMACSNATIVELOADPATH=
+      ${setUpEldev emacsWithPkgs}
       runHook postConfigure
     '';
 
     buildPhase = ''
       runHook preBuild
-      EMACSLOADPATH="$PWD:$EMACSLOADPATH" \
-        ${eldev ["build" "--warnings-as-errors"]}
+      ${eldev ["build" "--warnings-as-errors"]}
       ${eldev ["package"]}
       runHook postBuild
     '';
@@ -62,8 +57,7 @@ in
 
     checkPhase = ''
       runHook preCheck
-      EMACSLOADPATH="$PWD:$EMACSLOADPATH" \
-        ${eldev ["test"]}
+      ${eldev ["test"]}
       runHook postCheck
     '';
 

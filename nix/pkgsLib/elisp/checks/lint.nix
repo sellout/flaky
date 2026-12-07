@@ -3,7 +3,7 @@
   checkedDrv,
   emacs,
   emacsPackages,
-  lib,
+  setUpEldev,
   stdenv,
 }: src: epkgs: let
   emacsWithPkgs = emacs.pkgs.withPackages (e:
@@ -13,13 +13,6 @@
       e.relint
     ]
     ++ epkgs e);
-
-  eldev = args: ''
-    ## TODO: Currently needed to make a temp file in
-    ##      `eldev--create-internal-pseudoarchive-descriptor`.
-    HOME="$(mktemp --directory --tmpdir fake-home.XXXXXX)" \
-      eldev --debug --use-emacsloadpath ${args}
-  '';
 in
   checkedDrv (stdenv.mkDerivation {
     inherit ELDEV_LOCAL src;
@@ -27,27 +20,20 @@ in
     name = "eldev lint";
 
     nativeBuildInputs = [
-      emacsWithPkgs
+      emacs
       emacsPackages.eldev
     ];
 
-    configurePhase = ''
-      runHook preConfigure
-      ## Emacs wrapper complains if these is unset.
-      export EMACSLOADPATH=
-      export EMACSNATIVELOADPATH=
-      runHook postConfigure
-    '';
-
     buildPhase = ''
       runHook preBuild
-      ${eldev "lint --required"}
+      ${setUpEldev emacsWithPkgs}
+      eldev --debug lint --required
       runHook postBuild
     '';
 
     installPhase = ''
       runHook preInstall
       mkdir -p "$out"
-      runHook preInstall
+      runHook postInstall
     '';
   })

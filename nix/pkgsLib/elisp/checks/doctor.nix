@@ -3,6 +3,7 @@
   checkedDrv,
   emacs,
   emacsPackages,
+  setUpEldev,
   stdenv,
   ...
 }: src:
@@ -19,10 +20,7 @@ checkedDrv (stdenv.mkDerivation {
 
   buildPhase = ''
     runHook preBuild
-    ## TODO: Currently needed to make a temp file in
-    ##      `eldev--create-internal-pseudoarchive-descriptor`.
-    export HOME="$(mktemp --directory --tmpdir fake-home.XXXXXX)"
-    mkdir -p "$HOME/.cache/eldev"
+    ${setUpEldev (emacs.pkgs.withPackages (_: []))}
     eldev doctor
     runHook postBuild
   '';
