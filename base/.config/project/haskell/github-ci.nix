@@ -10,24 +10,31 @@
   ## I’m not sure if this is actually GB or GiB – assuming GiB for now.
   githubCacheSize = 10240; # MiB
 
+  ## Hopefully the same matrix that GitHub produces.
+  builds =
+    lib.filter
+    (build:
+      !lib.any (entry: lib.intersectAttrs entry build == entry) cfg.exclude)
+    (lib.cartesianProduct {
+      bounds = ["" "--prefer-oldest"];
+      ghc = cfg.ghcVersions;
+      os = cfg.systems;
+    })
+    ++ cfg.include;
+
   ## Whether we can fit Windows’ GHCs into GitHub’s 10 GiB cache alongside
   ## everything else we keep there. We count each job’s store twice, because we
   ## need to keep the previous ones until they’ve all been loaded. Entries saved
   ## by open PRs come out of the remaining 20%, since they’re deleted on close.
   windowsGhcsFit = let
-    ghcEntries = prefix:
-      lib.length (lib.filter (lib.hasPrefix prefix) cfg.systems)
-      * lib.length cfg.ghcVersions;
-    jobs =
-      lib.length cfg.systems
-      * lib.length cfg.ghcVersions
-      * 2
-      + lib.length cfg.include;
+    ## Every distinct GHC (`bounds` doesn’t matter here).
+    ghcs = lib.unique (map (build: {inherit (build) ghc os;}) builds);
+    ghcCount = prefix: lib.count (ghc: lib.hasPrefix prefix ghc.os) ghcs;
   in
     250
-    * ghcEntries "macos"
-    + 450 * ghcEntries "windows"
-    + 2 * jobs * cfg.cache.storeSize
+    * ghcCount "macos"
+    + 450 * ghcCount "windows"
+    + 2 * lib.length builds * cfg.cache.storeSize
     <= 0.8 * githubCacheSize;
 in {
   options.services.haskell-ci = {
