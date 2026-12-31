@@ -107,8 +107,10 @@ in {
   #     this is disabled until we have a way to build Haskell without IFD.
   services.flakehub.enable = lib.mkForce false;
   services.haskell-ci = with config.services.github.runners.latest; let
-    filterGhcVersions =
-      lib.intersectLists config.services.haskell-ci.ghcVersions;
+    inherit (config.services.github.settings.repository) private;
+    inherit (config.services.haskell-ci) ghcVersions systems;
+    filterGhcVersions = lib.intersectLists ghcVersions;
+    newestGhc = lib.last (lib.sort lib.versionOlder ghcVersions);
   in {
     ## In CI, we run without `build-depends` bounds. The cabal.project file
     ## contains any hard constraints (ones we’ve had to add to get the build
@@ -124,16 +126,24 @@ in {
     ];
     ## https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories
     ## for the current list of available runners.
-    systems = [
-      linux-arm64
-      linux-x64
-      macos-arm64
-      macos-intel
-      ## TODO: GHCup doesn’t install on this platform at all.
-      # windows-arm64
-      windows-x64
-    ];
-    exclude =
+    systems =
+      ## Private repos pay for CI, and macOS costs about 10× as much as Linux,
+      ## and Windows about 2×. So we only build the full matrix on x64 Linux,
+      ## with a single build on each of the other platforms. See
+      ## https://docs.github.com/en/billing/reference/actions-runner-pricing
+      if private
+      then [linux-x64]
+      else [
+        linux-arm64
+        linux-x64
+        macos-arm64
+        macos-intel
+        ## TODO: GHCup doesn’t install on this platform at all.
+        # windows-arm64
+        windows-x64
+      ];
+    ## `actionlint` rejects an `exclude` for a system that isn’t in the matrix.
+    exclude = lib.filter (entry: lib.elem entry.os systems) (
       ## GHCup needs an older Ubuntu for these versions..
       map (ghc: {
         inherit ghc;
@@ -145,26 +155,42 @@ in {
           inherit ghc os;
         }) [linux-arm64 macos-arm64])
       (builtins.filter (ghc: lib.versionOlder ghc "9.2")
-        config.services.haskell-ci.ghcVersions)
+        ghcVersions)
       ## GHC 9.2.1 relied on libnuma at runtime for aarch64-linux
       ## https://gitlab.haskell.org/ghc/ghc/-/merge_requests/7357
-      ++ lib.optional (builtins.elem "9.2.1" config.services.haskell-ci.ghcVersions) {
+      ++ lib.optional (builtins.elem "9.2.1" ghcVersions) {
         ghc = "9.2.1";
         os = linux-arm64;
-      };
-    include = lib.concatMap (bounds:
-      map (ghc: {
-        inherit bounds ghc;
-        ## NOTE: Not `linux-x64`, because these need an older Ubuntu.
-        os = "ubuntu-22.04";
-      }) (filterGhcVersions ["7.10.3" "8.0.2" "8.2.2"])
-      ## This stands in for the GHC 9.2.1 build that’s excluded above.
-      ++ lib.optional (builtins.elem "9.2.1" config.services.haskell-ci.ghcVersions) {
-        inherit bounds;
-        ghc = "9.2.2";
-        os = linux-arm64;
-      })
-    ["" "--prefer-oldest"];
+      }
+    );
+    include =
+      lib.concatMap (bounds:
+        map (ghc: {
+          inherit bounds ghc;
+          ## NOTE: Not `linux-x64`, because these need an older Ubuntu.
+          os = "ubuntu-22.04";
+        }) (filterGhcVersions ["7.10.3" "8.0.2" "8.2.2"])
+        ## This stands in for the GHC 9.2.1 build that’s excluded above.
+        ++ lib.optional (!private && builtins.elem "9.2.1" ghcVersions) {
+          inherit bounds;
+          ghc = "9.2.2";
+          os = linux-arm64;
+        })
+      ["" "--prefer-oldest"]
+      ## The single builds for private repos.
+      ++ lib.optionals private (map (os: {
+          inherit os;
+          bounds = "";
+          ghc = newestGhc;
+        }) (
+          ## GHC before 9.2 doesn’t support ARM.
+          (
+            if lib.versionOlder newestGhc "9.2"
+            then [macos-intel]
+            else [linux-arm64 macos-arm64]
+          )
+          ++ [windows-x64]
+        ));
   };
   services.nix-ci = {
     ## TODO: Remove this once projects have switched to Cabal.nix generation.
