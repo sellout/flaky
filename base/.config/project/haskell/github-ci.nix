@@ -10,25 +10,66 @@
   ## I’m not sure if this is actually GB or GiB – assuming GiB for now.
   githubCacheSize = 10240; # MiB
 
-  ## Whether we can fit Windows’ GHCs into GitHub’s 10 GiB cache alongside
-  ## everything else we keep there. We count each job’s store twice, because we
-  ## need to keep the previous ones until they’ve all been loaded. Entries saved
-  ## by open PRs come out of the remaining 20%, since they’re deleted on close.
-  windowsGhcsFit = let
-    ghcEntries = prefix:
-      lib.length (lib.filter (lib.hasPrefix prefix) cfg.systems)
-      * lib.length cfg.ghcVersions;
-    jobs =
-      lib.length cfg.systems
-      * lib.length cfg.ghcVersions
-      * 2
-      + lib.length cfg.include;
+  ## Hopefully the same matrix that GitHub produces.
+  builds =
+    lib.filter
+    (build:
+      !lib.any (entry: lib.intersectAttrs entry build == entry) cfg.exclude)
+    (lib.cartesianProduct {
+      bounds = ["" "--prefer-oldest"];
+      ghc = cfg.ghcVersions;
+      os = cfg.systems;
+    })
+    ++ cfg.include;
+
+  ## Upper bound on the The cached size of a GHC on each `runner.os`, in the
+  ## order we want to cache them (which is by decreasing cost).
+  ghcSizes = [
+    {
+      os = "macOS";
+      prefix = "macos";
+      size = 250; # MiB
+    }
+    {
+      os = "Windows";
+      prefix = "windows";
+      size = 450; # MiB
+    }
+    {
+      os = "Linux";
+      prefix = "ubuntu";
+      size = 250; # MiB
+    }
+  ];
+
+  ## The systems whose GHCs fit into GitHub’s 10 GiB cache alongside everything
+  ## else we keep there. We count each job’s store twice, because we need to
+  ## keep the previous ones until they’ve all been loaded. Entries saved by open
+  ## PRs come out of the remaining 20%, since they’re deleted on close.
+  cachedGhcsThatFit = let
+    ## Every distinct GHC (`bounds` doesn’t matter here).
+    ghcs = lib.unique (map (build: {inherit (build) ghc os;}) builds);
+    add = acc: {
+      os,
+      prefix,
+      size,
+    }: let
+      used = acc.used + size * lib.count (ghc: lib.hasPrefix prefix ghc.os) ghcs;
+    in
+      ## macOS is worth caching even if it doesn’t fit.
+      if os == "macOS" || used <= 0.8 * githubCacheSize
+      then {
+        inherit used;
+        systems = acc.systems ++ [os];
+      }
+      else acc;
   in
-    250
-    * ghcEntries "macos"
-    + 450 * ghcEntries "windows"
-    + 2 * jobs * cfg.cache.storeSize
-    <= 0.8 * githubCacheSize;
+    (lib.foldl' add {
+        used = 2 * lib.length builds * cfg.cache.storeSize;
+        systems = [];
+      }
+      ghcSizes)
+    .systems;
 in {
   options.services.haskell-ci = {
     enable =
@@ -159,18 +200,21 @@ in {
         default = 50;
         description = ''
           An estimate of one build job’s cached Cabal store, in MiB. It decides
-          the default for `cache.windowsGhcs`.
+          the default for `cache.ghcs`.
         '';
       };
 
-      windowsGhcs = lib.mkOption {
-        type = lib.types.bool;
-        default = windowsGhcsFit;
-        defaultText = lib.literalMD "whether the estimated cache use fits";
-        description = ''
-          Whether to cache installed GHCs on Windows. GHCs are always cached on
-          macOS, because GitHub charges 10× for macOS minutes.
+      ghcs = lib.mkOption {
+        type = lib.types.listOf (lib.types.enum (map (ghc: ghc.os) ghcSizes));
+        default = cachedGhcsThatFit;
+        defaultText = lib.literalMD ''
+          macOS, plus Windows and Linux if their estimated cache use fits
         '';
+        description = ''
+          The systems to cache installed GHCs on. The default favors the ones
+          that GitHub charges the most for.
+        '';
+        example = ["macOS" "Linux"];
       };
     };
 
@@ -341,37 +385,31 @@ in {
               run = "sudo xcode-select -s /Library/Developer/CommandLineTools";
             }
             {uses = "actions/checkout@v7";}
-            (lib.optionalAttrs cfg.cache.windowsGhcs {
+            ## Installing GHC takes minutes – 4–10 on macOS, which costs 10×
+            ## what Linux does on non-free builds.
+            {
               ## Don’t spend cache on GHCs the runner image already has.
               name = "check for a preinstalled GHC";
               id = "preinstalled-ghc";
-              "if" = "\${{ runner.os == 'Windows' }}";
+              "if" = "\${{ contains(fromJSON('${builtins.toJSON cfg.cache.ghcs}'), runner.os) }}";
               run = ''
-                if [[ -d C:/ghcup/ghc/''${{ matrix.ghc }} ]]; then
+                if [[ -d ${ghcupDir}/ghc/''${{ matrix.ghc }} ]]; then
                   echo found=true >>"$GITHUB_OUTPUT"
+                else
+                  echo found=false >>"$GITHUB_OUTPUT"
                 fi
               '';
-            })
-            ## Installing GHC takes minutes – 4–10 on macOS, which costs 10×
-            ## what Linux does on non-free builds.
+            }
             (ghcCache.restore
               // {
-                "if" =
-                  if cfg.cache.windowsGhcs
-                  then
-                    lib.concatStringsSep " " [
-                      "\${{ runner.os == 'macOS'"
-                      "|| (runner.os == 'Windows'"
-                      "&& steps.preinstalled-ghc.outputs.found != 'true') }}"
-                    ]
-                  else "\${{ runner.os == 'macOS' }}";
+                "if" = "\${{ steps.preinstalled-ghc.outputs.found == 'false' }}";
               })
             ## haskell-actions/setup only treats a GHC as installed when
             ## ~/.ghcup/bin/ exists, so create it. (Windows runners have ghcup.)
             {
               name = "use the restored GHC";
               "if" = lib.concatStringsSep " " [
-                "\${{ runner.os == 'macOS'"
+                "\${{ runner.os != 'Windows'"
                 "&& steps.restore-ghc.outputs.cache-hit == 'true' }}"
               ];
               run = "mkdir -p ~/.ghcup/bin";
