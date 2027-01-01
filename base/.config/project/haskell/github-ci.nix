@@ -495,9 +495,10 @@ in {
               ## TODO: Simplify this once cabal-plan-bounds supports a `--check`
               ##       option (nomeata/cabal-plan-bounds#26).
               run = ''
-                # Every Cabal file is checked against the same plans.
+                ## Every Cabal file (skipping `source-repository-package`s in
+                ## dist-newstyle/) is checked against the same plans.
                 # shellcheck disable=SC2014
-                diffs="$(find . -name '*.cabal' -exec \
+                diffs="$(find . -path ./dist-newstyle -prune -o -name '*.cabal' -exec \
                   cabal-plan-bounds \
                     --dry-run \
                     ${
