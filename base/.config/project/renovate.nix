@@ -62,9 +62,10 @@
       ## When there are no fast-changing inputs, we let Renovate update the lock
       ## file as frequently as possible, so we stay in sync with latest
       ## versions. When there are fast-changing inputs, we slow it down to
-      ## weekly.
+      ## weekly. Private repos are always weekly, because GitHub bills each PR’s
+      ## CI run.
       schedule =
-        if fastInputs == []
+        if fastInputs == [] && !config.services.github.settings.repository.private
         then ["* * * * *"]
         else ["* 2-6 * * 0"];
       timezone = "America/Denver";
